@@ -276,11 +276,24 @@ process barcode_split_se600 {
     publishDir "${params.outdir}/$id/fq/", mode: 'link'
 
     script:
-    def bcList = "${params.DB}/barcode/barcode.list"
+    // Barcode list and prefix trim
+    // configurable (our reads: 10 bp adapter, then reverse-complemented
+    // barcodes at umi_start 11), and pigz on both ends of the split instead
+    // of Python's single-threaded gzip. Falls back to gzip -1.
+    def bcList = params.se600_barcode_list ?: "${params.DB}/barcode/barcode.list"
+    def trim = params.se600_trim_prefix ? 1 : 0
     def fq = "${reads[0]}"
     """
-    ${params.BIN}python3 ${params.SCRIPT}/stlfr2lariatfq_se600.py \\
-        $bcList $fq ${id}_split.fq.gz ${params.se600_umi_start}
+    set -o pipefail
+    if command -v pigz >/dev/null; then
+        unz="pigz -dc -p 2"; z="pigz -p ${task.cpus}"
+    else
+        unz="gzip -dc"; z="gzip -1"
+    fi
+    \$unz $fq \\
+        | ${params.BIN}python3 ${params.SCRIPT}/stlfr2lariatfq_se600.py \\
+            $bcList - - ${params.se600_umi_start} $trim \\
+        | \$z > ${id}_split.fq.gz
     """
 
     stub:
@@ -443,7 +456,14 @@ process vg {
     def vg_lock_parent = vg_lock.substring(0, vg_lock.lastIndexOf('/'))
     def stale_sec = 8 * 3600  // longer than any real vg giraffe run should take
     """
-    awk '{print \$1}' $fai | sed 's/^/GRCh38#0#/' > list
+    awk '{print \$1}' $fai | sed 's/^/GRCh38#0#/' > list.fai
+    # hg38.fa has 16 small *_random
+    # contigs that are not reference paths in hprc-v1.1-mc-grch38.gbz, and
+    # giraffe aborts on the first one ("Graph does not have ... a path named
+    # GRCh38#0#chr1_KI270711v1_random which was indicated in list"). Keep only
+    # the contigs the graph has, in fai order.
+    $vg_bin paths -x $gbz -L -S GRCh38 > list.graph
+    grep -Fxf list.graph list.fai > list
 
     # machine-wide mutex: mkdir is atomic even on network filesystems, so this
     # holds even across the two independent vg call-sites (WF_align_pf,

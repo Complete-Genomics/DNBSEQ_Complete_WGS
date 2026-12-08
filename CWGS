@@ -137,6 +137,13 @@ def main():
     parent_parser.add_argument('-bolt',         action='store_true',        help='use megabolt')
     parent_parser.add_argument('-host_mb',      action='store_true',        help='use host megabolt rather than local')
     parent_parser.add_argument('-preview',      action='store_true',        help='dry run')
+    # -module was declared only on
+    # run_parser, but main() reads args.module unconditionally before the
+    # subcommand branch, so `./CWGS createdb` died with
+    #   AttributeError: 'Namespace' object has no attribute 'module'
+    # Moved to the shared parent so both subcommands carry it.
+    parent_parser.add_argument('-module',       default=os.path.join('/usr/local/app', N, 'modules'),
+                               help='The directory of the nextflow modules')
 
     parser = argparse.ArgumentParser(
         parents=[parent_parser],
@@ -162,7 +169,6 @@ def main():
 
     run_parser.add_argument('-db',           default=database_default,   help='database path')
     run_parser.add_argument('-script',       default=script_default,     help='script path')
-    run_parser.add_argument('-module',       default=modules_default,    help='The directory of the nextflow modules')
 
     run_parser.add_argument('-partition',    default='debug',            help='set sbatch job partition [debug]')
     run_parser.add_argument('-nodelist',     default=None,            help='sbatch --nodelist [None]')
@@ -251,7 +257,10 @@ def main():
         """
         print(cmd)
         os.system(cmd)
-        collect_logs('trace.txt', os.path.join(output, 'logs'))
+        # `output` is only assigned in
+        # the 'run' branch below, so this raised NameError after the
+        # download had already finished. Log into the cwd instead.
+        collect_logs('trace.txt', os.path.join(os.getcwd(), 'logs'))
 
     if args.subparser_name == 'run':
         samplelist  = os.path.realpath(args.samplelist)
