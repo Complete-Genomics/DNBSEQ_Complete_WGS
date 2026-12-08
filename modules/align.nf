@@ -443,7 +443,14 @@ process vg {
     def vg_lock_parent = vg_lock.substring(0, vg_lock.lastIndexOf('/'))
     def stale_sec = 8 * 3600  // longer than any real vg giraffe run should take
     """
-    awk '{print \$1}' $fai | sed 's/^/GRCh38#0#/' > list
+    awk '{print \$1}' $fai | sed 's/^/GRCh38#0#/' > list.fai
+    # hg38.fa has 16 small *_random
+    # contigs that are not reference paths in hprc-v1.1-mc-grch38.gbz, and
+    # giraffe aborts on the first one ("Graph does not have ... a path named
+    # GRCh38#0#chr1_KI270711v1_random which was indicated in list"). Keep only
+    # the contigs the graph has, in fai order.
+    $vg_bin paths -x $gbz -L -S GRCh38 > list.graph
+    grep -Fxf list.graph list.fai > list
 
     # machine-wide mutex: mkdir is atomic even on network filesystems, so this
     # holds even across the two independent vg call-sites (WF_align_pf,
