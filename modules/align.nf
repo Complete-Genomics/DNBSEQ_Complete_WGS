@@ -276,11 +276,24 @@ process barcode_split_se600 {
     publishDir "${params.outdir}/$id/fq/", mode: 'link'
 
     script:
-    def bcList = "${params.DB}/barcode/barcode.list"
+    // Barcode list and prefix trim
+    // configurable (our reads: 10 bp adapter, then reverse-complemented
+    // barcodes at umi_start 11), and pigz on both ends of the split instead
+    // of Python's single-threaded gzip. Falls back to gzip -1.
+    def bcList = params.se600_barcode_list ?: "${params.DB}/barcode/barcode.list"
+    def trim = params.se600_trim_prefix ? 1 : 0
     def fq = "${reads[0]}"
     """
-    ${params.BIN}python3 ${params.SCRIPT}/stlfr2lariatfq_se600.py \\
-        $bcList $fq ${id}_split.fq.gz ${params.se600_umi_start}
+    set -o pipefail
+    if command -v pigz >/dev/null; then
+        unz="pigz -dc -p 2"; z="pigz -p ${task.cpus}"
+    else
+        unz="gzip -dc"; z="gzip -1"
+    fi
+    \$unz $fq \\
+        | ${params.BIN}python3 ${params.SCRIPT}/stlfr2lariatfq_se600.py \\
+            $bcList - - ${params.se600_umi_start} $trim \\
+        | \$z > ${id}_split.fq.gz
     """
 
     stub:
