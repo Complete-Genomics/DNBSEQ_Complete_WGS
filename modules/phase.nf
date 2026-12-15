@@ -66,14 +66,21 @@ process splitBam4phasing {
   # Auto-detect library type by checking if BAM already has BX:Z: tag.
   #   SE600: vg + addBxSe600 writes BX:Z: -> trust BX (new awk method).
   #   PE150 lariat: no BX, barcode lives in QNAME as #bc -> parse # (old perl method).
+  # Both paths then drop BX:Z:0_0_0 (read without a valid bead barcode). Left in place,
+  # LinkFragments treats 0_0_0 as one barcode and chains every such read on the chromosome
+  # (consecutive reads are far closer than -d) into a single fake molecule, which falsely
+  # bridges phase blocks (RD1 chr22: 36 blocks / N50 32.5 Mb -> 85 blocks / N50 4.6 Mb).
   n_bx=\$(${params.BIN}samtools view $bam $chr 2>/dev/null | head -100 | grep -c "BX:Z:" || true)
   if [ "\$n_bx" -gt 0 ]; then
-      # SE600 path — BX already present, just split by chr (preserve BX as-is)
-      ${params.BIN}samtools view -bh -F 0x400 $bam $chr -o ${id}.${aligner}.${chr}.bam
+      # SE600 path — BX already present, split by chr and drop BX:Z:0_0_0
+      ${params.BIN}samtools view -h -F 0x400 $bam $chr \\
+      | perl -ne 'if (/^@/) { print; next } s/\\tBX:Z:0_0_0(?=[\\t\\n])//; print' \\
+      | ${params.BIN}samtools view -bhS - > ${id}.${aligner}.${chr}.bam
   else
       # PE150 lariat path — read name has #umi, perl writes BX from it
       ${params.BIN}samtools view -h -F 0x400 $bam $chr \\
       | perl -ne '\$p1=index(\$_,"#");\$p2=index(\$_,"\\t",\$p1);if (\$p1>=0 && \$p2>\$p1) {\$bx_tag="BX:Z:".substr(\$_,\$p1+1,\$p2-\$p1-1); \$p3=rindex(\$_,"\\tBX:Z:"); if (\$p3>=0){substr(\$_,\$p3)="\\t\$bx_tag\\n"} else {chomp; \$_.="\\t\$bx_tag\\n"}} print' \\
+      | perl -ne 'if (/^@/) { print; next } s/\\tBX:Z:0_0_0(?=[\\t\\n])//; print' \\
       | ${params.BIN}samtools view -bhS - > ${id}.${aligner}.${chr}.bam
   fi
   ${params.BIN}samtools index ${id}.${aligner}.${chr}.bam
