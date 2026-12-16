@@ -237,7 +237,13 @@ workflow CWGS {
     }
 }
 
+// DEPRECATED: CWGS_frombam / CWGS_frombam_stLFRonly / CWGS_frombam_PFonly are no longer
+// maintained and no longer run: their phasing calls still use the old process signatures
+// from before phase.nf was refactored. Use the CWGS entry and give BAMs in the samplesheet
+// (stlfrbam / stlfr2bam / pfbam columns); --frombam is not needed.
 workflow CWGS_frombam {
+    exit 1, 'CWGS_frombam is deprecated: use -entry CWGS with stlfrbam/stlfr2bam/pfbam columns in the samplesheet.'
+
     if (params.ref.startsWith('/')) {
         getchrs().set { txt }
         chrs = txt.splitText().map { it.trim() }.collect()
@@ -530,7 +536,10 @@ workflow CWGS_frombam {
         }
     } 
 }
+// DEPRECATED: see CWGS_frombam.
 workflow CWGS_frombam_stLFRonly {
+    exit 1, 'CWGS_frombam_stLFRonly is deprecated: use -entry CWGS with BAM columns in the samplesheet.'
+
     if (params.ref.startsWith('/')) {
         getchrs().set { txt }
         chrs = txt.splitText().map { it.trim() }.collect()
@@ -678,6 +687,7 @@ workflow CWGS_frombam_stLFRonly {
         }
     } 
 }
+// DEPRECATED: see CWGS_frombam.
 workflow CWGS_frombam_PFonly {
     exit 1, 'CWGS_frombam_PFonly cannot call variants: DeepVariant requires merge.bam input.'
     
@@ -722,17 +732,8 @@ workflow.onComplete {
 workflow {
     println "Cmd line: $workflow.commandLine"
     println "CWGS started at: $workflow.start"
-    if (params.frombam) {
-        if (params.fromMergedBam) {
-            CWGS_frombam()
-        } else if (params.PF_only) {
-            exit 1, 'PF-only input cannot be called; provide merge.bam for DeepVariant.'
-        } else if (params.stLFR_only) {
-            exit 1, 'stLFR-only input cannot be called; provide merge.bam for DeepVariant.'
-        } else {
-            CWGS_frombam()
-        }
-    } else {
-        CWGS()
+    if (params.frombam || params.fromMergedBam) {
+        exit 1, '--frombam / --fromMergedBam are deprecated: run without them and give BAMs in the samplesheet (stlfrbam / stlfr2bam / pfbam columns).'
     }
+    CWGS()
 }

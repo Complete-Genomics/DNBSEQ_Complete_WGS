@@ -304,8 +304,9 @@ sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam
 | `pcrfree1` | PCR-free **PE** R1 FASTQ (gzipped) |
 | `pcrfree2` | PCR-free **PE** R2 FASTQ (gzipped) |
 | `pcrfree21` | PCR-free **SE600** FASTQ (gzipped, single-end); do not combine with `pcrfree1/2` in one row |
-| `stlfrbam` | Pre-aligned cWGS BAM (for `--frombam` mode) |
-| `pfbam` | Pre-aligned PCR-free BAM (for `--frombam` mode) |
+| `stlfrbam` | Pre-aligned cWGS/stLFR **PE150** BAM (`.bai` next to it) |
+| `stlfr2bam` | Pre-aligned cWGS/stLFR **SE600** BAM, BX-tagged and markdup'd (`.bai` next to it) |
+| `pfbam` | Pre-aligned PCR-free BAM (`.bai` next to it) |
 
 **Library types:**
 
@@ -422,10 +423,14 @@ sex="${sex:-auto}"  # male, female, or auto
 nextflow run modules/main.nf ... --dv_sex_mode "$sex"
 ```
 
-**Start from BAM** (`--frombam true`). FASTQ columns (`pcrfree1`/`pcrfree2`, or `pcrfree21` for PF SE600) are used for PanGenie SV genotyping if provided:
+**Start from BAM**: same `CWGS` entry, no extra flag. Put the BAMs in the
+`stlfrbam` (PE150) or `stlfr2bam` (SE600) and `pfbam` columns; a library given
+as BAM is not re-aligned. FASTQ columns (`pcrfree1`/`pcrfree2`, or `pcrfree21`
+for PF SE600) are still used for PanGenie SV genotyping if provided:
 ```csv
-sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam
-demo1,,,/path/PF_01_1.fq.gz,/path/PF_01_2.fq.gz,/path/cWGS_01.bam,/path/PF_01.bam
+sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam,stlfr2bam,pcrfree21
+demo1,,,/path/PF_01_1.fq.gz,/path/PF_01_2.fq.gz,/path/cWGS_01.bam,/path/PF_01.bam,,
+SE600,,,,,,/path/SE600_pf.vg.bam,/path/SE600_stlfr2.vg.bam,/path/SE600_pf.fq.gz
 ```
 
 Paths may be absolute or relative. Empty fields are skipped automatically.
@@ -437,18 +442,18 @@ Paths may be absolute or relative. Empty fields are skipped automatically.
 ## Entry points
 
 ```bash
-# From FASTQ
+# From FASTQ and/or BAM (the samplesheet columns decide per library)
 nextflow run modules/main.nf -entry CWGS \
     --input samplesheet.csv --outdir ./output --ref hg38 --var_tool dv
-
-# From BAM
-nextflow run modules/main.nf -entry CWGS_frombam \
-    --input samplesheet.csv --outdir ./output --ref hg38 --var_tool dv --frombam true
 ```
 
-For SE600 VG BAM input, provide both `stlfrbam` and `pfbam` and leave
-`fromMergedBam` at its default `false`. The workflow merges the two BAMs before
-DeepVariant; it does not call variants on either input BAM separately.
+`CWGS` is the only entry point. `CWGS_frombam`, `--frombam` and `--fromMergedBam`
+are deprecated and exit with an error.
+
+For SE600 VG BAM input, provide both `stlfr2bam` and `pfbam`. The workflow merges
+the two BAMs before DeepVariant; it does not call variants on either input BAM
+separately. Reads whose barcode is `0_0_0` keep their alignment but have any
+`BX:Z:0_0_0` tag removed before phasing, so they are not linked into one fake molecule.
 
 ## Key parameters
 
@@ -519,7 +524,7 @@ Output: `{outdir}/{sample}/haplodenovo/{sample}.hp1.contigs.fa.gz` and `.hp2.con
 ```
 --stLFR_only BOOL     Run cWGS alignment only, skip PF and merging [false]   (alignment only: no variant calling)
 --PF_only BOOL        Run PF alignment only [false]                          (alignment only: no variant calling)
---frombam BOOL        Start from pre-aligned BAM files [false]
+--frombam BOOL        DEPRECATED, exits if true; give BAMs in the samplesheet instead [false]
 --keepFiles BOOL      Keep intermediate files to enable -resume [false]
 --demo BOOL           Skip optional analyses (gangstr, SpecImmune) [false]
 ```
