@@ -6,6 +6,8 @@ def main(input_bam, output_bam):
         with pysam.AlignmentFile(output_bam, "wb", header=infile.header) as outfile:
             for read in infile:
                 if read.has_tag("BX"):
+                    if read.get_tag("BX") == "0_0_0":  # BAM tagged upstream without the 0_0_0 rule
+                        read.set_tag("BX", None)
                     outfile.write(read)
                     continue
 
