@@ -436,6 +436,14 @@ sex="${sex:-auto}"  # male, female, or auto
 nextflow run modules/main.nf ... --dv_sex_mode "$sex"
 ```
 
+`--dv_sex_mode` applies to every sample in the run, so a mixed-sex sample list needs `auto`.
+If a female sample was run as male (or the reverse), only chrX/chrY need re-calling: write
+the corrected VCF (same file name as the DeepVariant output, plus `.tbi`) to
+`<outdir>/<sample>/align/dv_override/` and rerun the same command with `-resume` and
+`--dv_vcf_override SD1,SD2`. DeepVariant stays cached; phasing, plots, VEP/AVI and the report
+rerun for the listed samples only. Keep every other parameter of the earlier run unchanged,
+including the wrong `--dv_sex_mode`, otherwise `inferDvSex`/`deepvariant` rerun for all samples.
+
 **Start from BAM**: same `CWGS` entry, no extra flag. Put the BAMs in the
 `stlfrbam` (PE150) or `stlfr2bam` (SE600) and `pfbam` columns; a library given
 as BAM is not re-aligned. FASTQ columns (`pcrfree1`/`pcrfree2`, or `pcrfree21`

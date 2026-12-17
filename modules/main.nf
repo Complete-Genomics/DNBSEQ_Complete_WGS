@@ -180,8 +180,18 @@ workflow CWGS {
 
 
     // Call variants only on the merged stLFR + PF BAM.
-    WF_callvariants(ch_mergebam).set {ch_mergevcf}
-    
+    WF_callvariants(ch_mergebam).set {ch_dvvcf}
+
+    // --dv_vcf_override SD1,SD2: take these samples' VCF from ${outdir}/<id>/align/dv_override/
+    // (same file names, e.g. chrX/chrY re-called by a patch script) instead of the cached caller output.
+    // With -resume only the steps downstream of the VCF rerun, and only for these samples.
+    def dv_override_ids = params.dv_vcf_override ? params.dv_vcf_override.toString().tokenize(',')*.trim() : []
+    ch_dvvcf.map { id, vcf ->
+        if (!(id in dv_override_ids)) return [id, vcf]
+        def vcfs = vcf instanceof List ? vcf : [vcf]
+        [id, vcfs.collect { file("${params.outdir}/${id}/align/dv_override/${it.name}", checkIfExists: true) }]
+    }.set {ch_mergevcf}
+
     // vcfeval (hg38)
     vcfeval('merge', ch_mergevcf).set {ch_vcfeval}
 
