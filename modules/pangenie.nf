@@ -62,7 +62,7 @@ process pangenie_plot {
     "touch chromosome_sv.png"
 
     script:
-    vcf = vcf.first()
+    vcf = vcf instanceof List ? vcf.first() : vcf   // a single file (--reuse_pangenie) is a Path, not a list
     """
     # Soft-fail: write chromosome_sv.FAILED (read by scripts/my_html.py) instead of failing the task.
     if [ -e pangenie.FAILED ] || [ ! -s $vcf ]; then

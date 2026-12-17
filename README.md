@@ -378,6 +378,13 @@ them. Their results depend only on CHROM/POS/REF/ALT (apart from the GT column o
 `vep`/`vep_data`/`avi`; the HTML report then reuses the VEP/AVI files already in
 `report/<sample>/` from the earlier run (same `--outdir`).
 
+Likewise PanGenie does not depend on phasing, but `chromosome_sv.png` (SV markers on the
+phase bands) is drawn from the PanGenie VCF and the hapblock. After a phasing-only change
+run with `--reuse_pangenie true`: PanGenie is not rerun (the PF fastq is not needed), and
+`pangenie_plot`/`pangenie_var_plot` use `<outdir>/<sample>/pangenie_genotyping_biallelic.vcf.gz`
+from the earlier run. Samples whose VCF is missing or empty are skipped; check that a failed
+PanGenie run has not overwritten it with an empty placeholder.
+
 GangSTR requires a paired-end insert-size distribution and is disabled by
 default for SE600 (`--skip_gangstr true`). It does not contribute to the final
 HTML report. Use `--skip_gangstr false` only for a compatible paired-end BAM.

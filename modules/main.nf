@@ -204,7 +204,16 @@ workflow CWGS {
     }
 
     // sv
-    pangenie(ch_data.fq_pf).set {ch_pangenie}
+    // --reuse_pangenie: do not rerun PanGenie (needs the PF fastq); take the VCF published by an
+    // earlier run, so the plots below are redrawn against the new hapblock. Samples whose VCF is
+    // missing or empty (failed PanGenie) are skipped by the filter.
+    if (params.reuse_pangenie) {
+        hb.map { id, h -> [id, file("${params.outdir}/${id}/pangenie_genotyping_biallelic.vcf.gz")] }
+          .filter { id, v -> v.exists() && v.size() > 0 }
+          .set {ch_pangenie}
+    } else {
+        pangenie(ch_data.fq_pf).set {ch_pangenie}
+    }
     pangenie_plot(ch_pangenie.join(hb))
     pangenie_var_plot(ch_pangenie)
     gangstr(ch_mergebam)
