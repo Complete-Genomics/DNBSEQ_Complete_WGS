@@ -372,6 +372,12 @@ needs it sorted by CHROM, POS, with the same chromosome names as the VCF (`chr1`
 `--skip_avi true` disables it. If annotation fails, `avi_top.FAILED` is written and
 the report shows the reason.
 
+VEP and AVI annotate the phased VCF, so with `-resume` any change to phasing reruns
+them. Their results depend only on CHROM/POS/REF/ALT (apart from the GT column of
+`avi_top.tsv`), so after a phasing-only change, run with `--reuse_annot true` to skip
+`vep`/`vep_data`/`avi`; the HTML report then reuses the VEP/AVI files already in
+`report/<sample>/` from the earlier run (same `--outdir`).
+
 GangSTR requires a paired-end insert-size distribution and is disabled by
 default for SE600 (`--skip_gangstr true`). It does not contribute to the final
 HTML report. Use `--skip_gangstr false` only for a compatible paired-end BAM.

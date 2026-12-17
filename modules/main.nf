@@ -211,8 +211,14 @@ workflow CWGS {
     specimmune(ch_pfbam)   // PF bam after --pfmapq filter (*.pf.mapqltN.bam), not the merged bam
 
     // annot
-    vep_data(vep_frombam(ch_phasedvcf).html)
-    avi(vep_frombam.out.vcf)   // AlphaGenome AVI on the VEP VCF, top N for the html report
+    // --reuse_annot: VEP/AVI take the phased VCF, so any phasing change would rerun them;
+    // skip them and let the html read the results published by an earlier run.
+    ch_annot = Channel.empty()
+    if (!params.reuse_annot) {
+        vep_data(vep_frombam(ch_phasedvcf).html)
+        avi(vep_frombam.out.vcf)   // AlphaGenome AVI on the VEP VCF, top N for the html report
+        ch_annot = vep_data.out.mix(avi.out.report)
+    }
 
     // WF_report()
     if (params.ref == 'hg38' || params.ref.contains('GRCh38')) {
@@ -232,7 +238,7 @@ workflow CWGS {
             }
             .set { ch_report0_in }
         report0(ch_report0_in).collect().set {ch_reports}
-        report(ch_reports).mix(vep_data.out, avi.out.report, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
+        report(ch_reports).mix(ch_annot, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
         html(ch_flg)
     }
 }
