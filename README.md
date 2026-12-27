@@ -476,6 +476,15 @@ the two BAMs before DeepVariant; it does not call variants on either input BAM
 separately. Reads whose barcode is `0_0_0` keep their alignment but have any
 `BX:Z:0_0_0` tag removed before phasing, so they are not linked into one fake molecule.
 
+Samplesheet BAMs (`stlfrbam`, `stlfr2bam`, `pfbam`) skip the duplicate marking that
+FASTQ input gets after alignment. `--markdup_bam auto` marks the BAMs whose header has
+no markdup `@PG` line (picard/gatk MarkDuplicates, samtools markdup, biobambam2,
+sambamba, samblaster); `--markdup_bam true` marks every input BAM. Both use `--markdup`
+and write `<outdir>/<sample>/align/<sample>.<lib>.input.<tool>.bam`; the input BAM is
+never modified or removed. The default `false` uses the BAMs as given, so `-resume`
+keeps an earlier run's results; with `auto`/`true` every step downstream of a newly
+marked BAM reruns, DeepVariant included.
+
 ## Key parameters
 
 ### CPU / Memory
@@ -512,6 +521,7 @@ separately. Reads whose barcode is `0_0_0` keep their alignment but have any
 ### Duplicate marking
 ```
 --markdup STRING    Mark-duplicates tool [picard]
+--markdup_bam STR   Mark duplicates in samplesheet BAMs: false | auto | true [false]
                       picard | biobambam2 | gatk4 | sambamba
 ```
 

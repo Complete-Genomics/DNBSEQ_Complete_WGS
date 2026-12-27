@@ -65,7 +65,7 @@ include {
 include {
     variant_stats as varStatsLariatDv;
     variant_stats as varStatsLariatGatk } from "${params.MOD}/variantstats"
-include { mapq as mapq_frombam } from "${params.MOD}/bam"
+include { mapq as mapq_frombam; WF_markdup_inputbam } from "${params.MOD}/bam"
 
 include {
     bamdepth;
@@ -148,8 +148,22 @@ workflow CWGS {
             [meta.id, path]
     }.set {ch_data}
 
+    // samplesheet bams skip the aligners' markdup; --markdup_bam false|auto|true marks them here
+    ch_data.bam_stlfr.map { id, bam -> [id, 'stlfr', bam] }
+        .mix(ch_data.bam_stlfr2.map { id, bam -> [id, 'stlfr2', bam] },
+             ch_data.bam_pf.map { id, bam -> [id, 'pf', bam] })
+        .set { ch_inputbam }
+    WF_markdup_inputbam(ch_inputbam).branch { id, lib, bam ->
+        stlfr  : lib == 'stlfr'
+            [id, bam]
+        stlfr2 : lib == 'stlfr2'
+            [id, bam]
+        pf     : lib == 'pf'
+            [id, bam]
+    }.set { ch_inputbam_md }
+
     // regular stLFR (PE, lariat/bwa)
-    ch_data.bam_stlfr.mix(WF_align_stlfr(ch_data.fq_stlfr)).set {ch_stlfrbam_only}
+    ch_inputbam_md.stlfr.mix(WF_align_stlfr(ch_data.fq_stlfr)).set {ch_stlfrbam_only}
 
     // stLFR2 SE 600/700bp (vg, barcodes at read end, header reformatted inside vg process)
     // a fastq is only aligned when no bam of the same library was given for that sample
@@ -158,18 +172,18 @@ workflow CWGS {
         .filter { it[1] != null && it[2] == null }
         .map { id, fq, bam -> [id, fq] }
         .set { ch_fq_stlfr2_align }
-    ch_data.bam_stlfr2.mix(WF_align_stlfr2(ch_fq_stlfr2_align)).set {ch_stlfr2bam}
+    ch_inputbam_md.stlfr2.mix(WF_align_stlfr2(ch_fq_stlfr2_align)).set {ch_stlfr2bam}
 
     // combined stlfr-side bam channel fed into mergebam
     ch_stlfrbam_only.mix(ch_stlfr2bam).set {ch_stlfrbam}
 
     // user-supplied PF bams skip WF_align_pf (including its final MAPQ filter), so apply --pfmapq here;
-    // stlfr2 bams are used as given (must already carry BX tags and be duplicate-marked)
+    // stlfr2 bams must already carry BX tags; without --markdup_bam they must also be duplicate-marked
     ch_data.fq_pf.join(ch_data.bam_pf, remainder: true)
         .filter { it[1] != null && it[2] == null }
         .map { id, fq, bam -> [id, fq] }
         .set { ch_fq_pf_align }
-    mapq_frombam(ch_data.bam_pf).mix(WF_align_pf(ch_fq_pf_align)).set {ch_pfbam}
+    mapq_frombam(ch_inputbam_md.pf).mix(WF_align_pf(ch_fq_pf_align)).set {ch_pfbam}
 
     // merge (or just combine)
     WF_mergebam(ch_stlfrbam.join(ch_pfbam)).set {ch_mergebam}
