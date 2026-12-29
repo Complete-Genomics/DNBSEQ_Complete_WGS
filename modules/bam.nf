@@ -1,6 +1,6 @@
 process mapq {
   
-  cpus params.CPU1
+  cpus 5
   memory params.MEM1 + "g"
   clusterOptions = params.clusterOptions.replace('CPUS', cpus.toString()).replace('MEMORY', memory.toString()).replace('QUEUE', params.queue)
   
@@ -17,8 +17,8 @@ process mapq {
   def bam = bam.first()
   if (params.pfmapq != 0) {
   	"""
-  	${params.BIN}samtools view -b -q ${params.pfmapq} $bam -o ${id}.pf.mapqlt${params.pfmapq}.bam
-  	${params.BIN}samtools index ${id}.pf.mapqlt${params.pfmapq}.bam
+  	${params.BIN}samtools view -@ ${task.cpus} -b -q ${params.pfmapq} $bam -o ${id}.pf.mapqlt${params.pfmapq}.bam
+  	${params.BIN}samtools index -@ ${task.cpus} ${id}.pf.mapqlt${params.pfmapq}.bam
   	"""
   } else {
 	"""
