@@ -16,3 +16,5 @@ subprojects/
 tmp/
 checkpoint/
 tools/
+cwgs2.sh
+sample.list
