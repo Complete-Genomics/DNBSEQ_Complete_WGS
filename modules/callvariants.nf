@@ -570,14 +570,25 @@ process inferDvSex {
     """
     case "${params.dv_sex_mode}" in
       auto)
+        # chrY outside the PARs only, and the MEDIAN depth: a female still has reads piled on a few chrY repeats
+        # (mean ~1.7x over a 4% covered region), a male has the whole single-copy part covered (~half autosome depth)
         chr_y_length=`${params.BIN}samtools idxstats $input_bam | awk -v contig="${params.dv_sex_chrY_contig}" '\$1 == contig {print \$2; exit}'`
         if [ -z "\${chr_y_length}" ] || [ "\${chr_y_length}" -eq 0 ]; then
           echo "Cannot determine sex for $id: ${params.dv_sex_chrY_contig} is absent from $input_bam" >&2
           exit 2
         fi
-        chr_y_bases=`${params.BIN}samtools depth -r "${params.dv_sex_chrY_contig}" $input_bam | awk '{sum += \$3} END {print sum + 0}'`
-        chr_y_mean_depth=`awk -v bases="\${chr_y_bases}" -v contig_length="\${chr_y_length}" 'BEGIN {printf "%.6f", bases / contig_length}'`
-        if awk -v depth="\${chr_y_mean_depth}" -v threshold="${params.dv_female_max_chrY_mean_depth}" 'BEGIN {exit !(depth < threshold)}'; then
+        ${params.BIN}samtools depth -a -Q ${params.dv_sex_min_mapq} -r "${params.dv_sex_chrY_region}" $input_bam \
+          | awk '{n[\$3]++; total++; sum += \$3} END {
+              if (total == 0) exit 1
+              half = (total + 1) / 2; cum = 0; median = 0
+              m = 0; for (d in n) if (d + 0 > m) m = d + 0
+              for (d = 0; d <= m; d++) { cum += n[d]; if (cum >= half) { median = d; break } }
+              printf "%.6f\\t%d\\n", sum / total, median }' > chrY_region_depth.tsv \
+          || { echo "Cannot compute chrY depth for $id in ${params.dv_sex_chrY_region}" >&2; exit 2; }
+        chr_y_mean_depth=`cut -f1 chrY_region_depth.tsv`
+        chr_y_median_depth=`cut -f2 chrY_region_depth.tsv`
+        rm -f chrY_region_depth.tsv
+        if awk -v depth="\${chr_y_median_depth}" -v threshold="${params.dv_female_max_chrY_median_depth}" 'BEGIN {exit !(depth < threshold)}'; then
           sex=female
         else
           sex=male
@@ -586,16 +597,17 @@ process inferDvSex {
       male|female)
         sex="${params.dv_sex_mode}"
         chr_y_mean_depth=NA
+        chr_y_median_depth=NA
         ;;
       *)
         echo "Invalid dv_sex_mode: ${params.dv_sex_mode} (expected auto, male, or female)" >&2
         exit 2
         ;;
     esac
-    printf 'sex\\tchrY_mean_depth\\tthreshold\\tmode\\n%s\\t%s\\t%s\\t%s\\n' "\${sex}" "\${chr_y_mean_depth}" "${params.dv_female_max_chrY_mean_depth}" "${params.dv_sex_mode}" > ${id}.dv_sex.tsv
+    printf 'sex\\tchrY_mean_depth\\tthreshold\\tmode\\tchrY_median_depth\\n%s\\t%s\\t%s\\t%s\\t%s\\n' "\${sex}" "\${chr_y_mean_depth}" "${params.dv_female_max_chrY_median_depth}" "${params.dv_sex_mode}" "\${chr_y_median_depth}" > ${id}.dv_sex.tsv
     """
     stub:
-    "printf 'sex\\tchrY_mean_depth\\tthreshold\\tmode\\nfemale\\t0.000000\\t${params.dv_female_max_chrY_mean_depth}\\tstub\\n' > ${id}.dv_sex.tsv"
+    "printf 'sex\\tchrY_mean_depth\\tthreshold\\tmode\\tchrY_median_depth\\nfemale\\t0.000000\\t${params.dv_female_max_chrY_median_depth}\\tstub\\t0\\n' > ${id}.dv_sex.tsv"
 }
 
 process deepvariant {
