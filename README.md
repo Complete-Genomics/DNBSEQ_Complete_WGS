@@ -2,7 +2,7 @@
 # Complete WGS (cWGS)  
 This is a pipeline that enables the mapping, variant calling, and phasing of input fastq files from a PCR free (PF) and a Complete Genomics' DNBSEQ Complete WGS (cWGS) (a DNA cobarcoding technology, previous name stLFR) library of the same sample. Running this pipeline results in a highly accurate and complete phased VCF. We recommend at least 40X depth for the PCR free library and 30X depth for the cWGS library. Below is a flow chart which summarizes the pipeline processes. *Note, SV detection with Pangenie is a beta version of the pipeline.*
 
-> **⚠️ SE600 data:** for SE600 sequencing data the pipeline currently supports **BAM input only** (`--frombam true`, see [Run the pipeline](#run-the-pipeline)). FASTQ input for SE600 is still being tested.
+> **⚠️ SE600 data:** for SE600 sequencing data the pipeline currently supports **BAM input only** (`stlfr2bam` + `pfbam` columns of the samplesheet, see [Run the pipeline](#run-the-pipeline)). FASTQ input for SE600 is still being tested.
 
 ![flowchart](images/Flow_chart.png)
 
@@ -259,7 +259,7 @@ cp db/GCA_000001405.15_GRCh38_no_alt_analysis_set_corrected.fasta.nonN.region ${
 | AlphaGenome AVI table (`alphagenome_avi_phred.tsv.gz` + `.tbi`) | build from `alphagenome_variant_impact_score_snvs.tsv.gz` with `bash scripts/avi_prep.sh <in.tsv.gz> ${DB}/hg38/alphagenome/alphagenome_avi_phred.tsv.gz` | `${DB}/hg38/alphagenome/` (or pass `--avi_table`) |
 | SpecImmune HLA database | build from [SpecImmune](https://github.com/deepomicslab/SpecImmune) (tag `v0.0.3`) following its instructions | `${DB}/SpecImmune/db` (or pass `--specimmune_db`) |
 | PanGenie index (`HPRC_index_chr*`, `cactus_filtered_ids_biallelic.vcf.gz`) | build with [PanGenie](https://github.com/eblerjana/pangenie) | `${DB}/pangenie/` (only for the beta SV module) |
-| DeepVariant SE600 model `checkpoint-177536-0.98710-1` | `gsutil -m cp "gs://brain-genomics-public/experimental/exp276475129/wu_1/best/*" <dir>/` | any path; pass `--dv_customized_model <dir>` |
+| DeepVariant SE600 model `checkpoint-177536-0.98710-1` | `gsutil -m cp "gs://brain-genomics-public/experimental/exp276475129/wu_1/best/*" <dir>/` | any path; pass `--dv_customized_model <dir>`; `<dir>` must also contain the checkpoint's `model.example_info.json` (DeepVariant v1.10) |
 
    After copying, compare with [db_tree.txt](docs/db_tree.txt).
 
@@ -405,6 +405,12 @@ defaults to `${DB}/${ref}/panGenome/` and follows the `-db` override.
 The DeepVariant `.sif` is not published on Docker Hub (`stlfr/complete_wgs`); convert
 the Google image yourself and point `--dv_container` to it. The SE600 checkpoint is not
 distributed with the repository.
+
+DeepVariant v1.10 requires a `model.example_info.json` in the same directory as the
+checkpoint files; it must be the one produced when the checkpoint was trained (it records the
+make_examples settings). Without it the `deepvariant` task fails with
+`Unable to find model.example_info.json in the model directory`; the pipeline does not
+substitute the stock model's file.
 
 Build the DeepVariant `.sif` (no root needed):
 ```bash
