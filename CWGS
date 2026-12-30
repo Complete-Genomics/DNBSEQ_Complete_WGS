@@ -257,10 +257,6 @@ def main():
         """
         print(cmd)
         os.system(cmd)
-        # `output` is only assigned in
-        # the 'run' branch below, so this raised NameError after the
-        # download had already finished. Log into the cwd instead.
-        collect_logs('trace.txt', os.path.join(os.getcwd(), 'logs'))
 
     if args.subparser_name == 'run':
         samplelist  = os.path.realpath(args.samplelist)
@@ -384,6 +380,7 @@ def main():
         """
         print(cmd)
         os.system(cmd)
+        collect_logs('trace.txt', os.path.join(output, 'logs'))
 
 if __name__ == '__main__' :
     main()
