@@ -243,7 +243,7 @@ This downloads ~32 GB and builds indices locally (~30 GB additional). Use [db_tr
    a. Small files shipped in [db/](db/):
 ```bash
 mkdir -p ${DB}/barcode ${DB}/hg38/panGenome
-cp db/barcode/barcode.list db/barcode/tenx.whitelist                ${DB}/barcode/
+cp db/barcode/barcode.list db/barcode/barcode_RC.list db/barcode/tenx.whitelist ${DB}/barcode/
 cp db/GRCh38_CMRG_benchmark_gene_coordinates.bed                    ${DB}/hg38/
 cp db/GRCh38_PAR.bed                                                ${DB}/hg38/panGenome/
 cp db/GCA_000001405.15_GRCh38_no_alt_analysis_set_corrected.fasta.nonN.region ${DB}/hg38/panGenome/
@@ -330,6 +330,33 @@ demo1,/path/stLFR_SE600.fq.gz,/path/PCRfree_SE600.fq.gz,,
 ```
 
 PCR-free SE600 bypasses the paired-end SOAPnuke QC and FASTQ downsampling steps; run it with `--pfAligner vg` (the default).
+
+### SE600 barcode split
+
+`barcode_split_se600` cuts the 42 bp barcode block, `bc1(10) + spacer(6) + bc2(10) + spacer(6) + bc3(10)`,
+out of each cWGS SE600 read, matches each barcode to the list with at most one mismatch, and writes
+`#bc1_bc2_bc3/1` into the read name (`0_0_0` = no match). Where the block sits and which strand it is
+on depend on the library, so check a few hundred reads before a full run:
+```
+--se600_umi_start INT       1-based start of the barcode block in the read [1]
+                            (block at the read end: read_len - 41)
+--se600_barcode_list PATH   barcode list ["" = ${DB}/barcode/barcode.list]; use
+                            ${DB}/barcode/barcode_RC.list (reverse complement, same IDs)
+                            when the barcodes are reverse-complemented
+--se600_trim_prefix BOOL    drop the bases before the barcode block instead of keeping
+                            them as gDNA, e.g. a constant adapter [false]
+--skipBarcodeSplit BOOL     input FASTQ already has #bc1_bc2_bc3 in its names [false]
+```
+Example: reads with a constant 10 bp prefix followed by reverse-complemented barcodes:
+`--se600_umi_start 11 --se600_barcode_list ${DB}/barcode/barcode_RC.list --se600_trim_prefix true`.
+If the whole block is reverse-complemented, the first barcode read is bc3, so tags come out as
+`bc3_bc2_bc1`. Phasing is unaffected, but these tags cannot be compared directly with tags from a forward-orientation library.
+
+The split rate is printed at the end of the task's `.command.err` (`Matched reads: N (x%)`; see
+[Logs](#logs-and-re-computing-cmrg)). **A very low split rate usually means the barcode position or
+orientation is wrong**, not that the library is bad. The run still finishes, but the cWGS BAM has
+almost no BX tags and only a small fraction of het SNVs get phased. With the right settings, the
+split rate for an SE600 library with a 10 bp prefix and reverse-complemented barcodes was 94%.
 
 ### Immune-gene typing for SE600
 
@@ -598,6 +625,15 @@ Example samplesheets for stub testing are in [test_data/](test_data/).
 After a `CWGS run`, the `.command.{sh,out,err,log}` and `.exitcode` of every task are copied
 from the Nextflow work directory (using the `workdir` column of `trace.txt`) to
 `<output>/logs/<process>/<tag>/`, so failures can be inspected after `work/` is cleaned.
+`info.txt` in each directory records the task's status, exit code and work directory. For example:
+```
+<output>/logs/WF_phase_phase/<sample>_chr1/err          # HapCUT2 phasing, one directory per chromosome
+<output>/logs/WF_align_stlfr2_barcode_split_se600/<sample>/err   # SE600 barcode split, ends with the split rate
+```
+While a run is still going (logs are collected at the end), find a task's work directory in
+`trace.txt` in the run directory, e.g. `grep 'phase (' trace.txt`. The work directory is the last column.
+`errorStrategy 'ignore'` lets the run finish even if a task fails, so check `status`/`exit` in
+`trace.txt` when a report section is missing.
 
 To fill the CMRG report fields of an already finished run without re-aligning or re-calling:
 ```bash
