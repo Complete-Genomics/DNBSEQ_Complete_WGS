@@ -65,7 +65,7 @@ include {
 include {
     variant_stats as varStatsLariatDv;
     variant_stats as varStatsLariatGatk } from "${params.MOD}/variantstats"
-include { mapq as mapq_frombam } from "${params.MOD}/bam"
+include { mapq as mapq_frombam; WF_markdup_inputbam } from "${params.MOD}/bam"
 
 include {
     bamdepth;
@@ -105,6 +105,7 @@ include {pangenie;
     pangenie_var_plot;
     pangenie_frombam } from "${params.MOD}/pangenie"
 include {specimmune} from "${params.MOD}/specimmune"
+include {avi} from "${params.MOD}/avi"
 include {WF_haplodenovo} from "${params.MOD}/haplodenovo"
 
 include {report0;
@@ -147,8 +148,22 @@ workflow CWGS {
             [meta.id, path]
     }.set {ch_data}
 
+    // samplesheet bams skip the aligners' markdup; --markdup_bam false|auto|true marks them here
+    ch_data.bam_stlfr.map { id, bam -> [id, 'stlfr', bam] }
+        .mix(ch_data.bam_stlfr2.map { id, bam -> [id, 'stlfr2', bam] },
+             ch_data.bam_pf.map { id, bam -> [id, 'pf', bam] })
+        .set { ch_inputbam }
+    WF_markdup_inputbam(ch_inputbam).branch { id, lib, bam ->
+        stlfr  : lib == 'stlfr'
+            [id, bam]
+        stlfr2 : lib == 'stlfr2'
+            [id, bam]
+        pf     : lib == 'pf'
+            [id, bam]
+    }.set { ch_inputbam_md }
+
     // regular stLFR (PE, lariat/bwa)
-    ch_data.bam_stlfr.mix(WF_align_stlfr(ch_data.fq_stlfr)).set {ch_stlfrbam_only}
+    ch_inputbam_md.stlfr.mix(WF_align_stlfr(ch_data.fq_stlfr)).set {ch_stlfrbam_only}
 
     // stLFR2 SE 600/700bp (vg, barcodes at read end, header reformatted inside vg process)
     // a fastq is only aligned when no bam of the same library was given for that sample
@@ -157,18 +172,18 @@ workflow CWGS {
         .filter { it[1] != null && it[2] == null }
         .map { id, fq, bam -> [id, fq] }
         .set { ch_fq_stlfr2_align }
-    ch_data.bam_stlfr2.mix(WF_align_stlfr2(ch_fq_stlfr2_align)).set {ch_stlfr2bam}
+    ch_inputbam_md.stlfr2.mix(WF_align_stlfr2(ch_fq_stlfr2_align)).set {ch_stlfr2bam}
 
     // combined stlfr-side bam channel fed into mergebam
     ch_stlfrbam_only.mix(ch_stlfr2bam).set {ch_stlfrbam}
 
     // user-supplied PF bams skip WF_align_pf (including its final MAPQ filter), so apply --pfmapq here;
-    // stlfr2 bams are used as given (must already carry BX tags and be duplicate-marked)
+    // stlfr2 bams must already carry BX tags; without --markdup_bam they must also be duplicate-marked
     ch_data.fq_pf.join(ch_data.bam_pf, remainder: true)
         .filter { it[1] != null && it[2] == null }
         .map { id, fq, bam -> [id, fq] }
         .set { ch_fq_pf_align }
-    mapq_frombam(ch_data.bam_pf).mix(WF_align_pf(ch_fq_pf_align)).set {ch_pfbam}
+    mapq_frombam(ch_inputbam_md.pf).mix(WF_align_pf(ch_fq_pf_align)).set {ch_pfbam}
 
     // merge (or just combine)
     WF_mergebam(ch_stlfrbam.join(ch_pfbam)).set {ch_mergebam}
@@ -179,8 +194,18 @@ workflow CWGS {
 
 
     // Call variants only on the merged stLFR + PF BAM.
-    WF_callvariants(ch_mergebam).set {ch_mergevcf}
-    
+    WF_callvariants(ch_mergebam).set {ch_dvvcf}
+
+    // --dv_vcf_override SD1,SD2: take these samples' VCF from ${outdir}/<id>/align/dv_override/
+    // (same file names, e.g. chrX/chrY re-called by a patch script) instead of the cached caller output.
+    // With -resume only the steps downstream of the VCF rerun, and only for these samples.
+    def dv_override_ids = params.dv_vcf_override ? params.dv_vcf_override.toString().tokenize(',')*.trim() : []
+    ch_dvvcf.map { id, vcf ->
+        if (!(id in dv_override_ids)) return [id, vcf]
+        def vcfs = vcf instanceof List ? vcf : [vcf]
+        [id, vcfs.collect { file("${params.outdir}/${id}/align/dv_override/${it.name}", checkIfExists: true) }]
+    }.set {ch_mergevcf}
+
     // vcfeval (hg38)
     vcfeval('merge', ch_mergevcf).set {ch_vcfeval}
 
@@ -203,14 +228,30 @@ workflow CWGS {
     }
 
     // sv
-    pangenie(ch_data.fq_pf).set {ch_pangenie}
+    // --reuse_pangenie: do not rerun PanGenie (needs the PF fastq); take the VCF published by an
+    // earlier run, so the plots below are redrawn against the new hapblock. Samples whose VCF is
+    // missing or empty (failed PanGenie) are skipped by the filter.
+    if (params.reuse_pangenie) {
+        hb.map { id, h -> [id, file("${params.outdir}/${id}/pangenie_genotyping_biallelic.vcf.gz")] }
+          .filter { id, v -> v.exists() && v.size() > 0 }
+          .set {ch_pangenie}
+    } else {
+        pangenie(ch_data.fq_pf).set {ch_pangenie}
+    }
     pangenie_plot(ch_pangenie.join(hb))
     pangenie_var_plot(ch_pangenie)
     gangstr(ch_mergebam)
     specimmune(ch_pfbam)   // PF bam after --pfmapq filter (*.pf.mapqltN.bam), not the merged bam
 
     // annot
-    vep_data(vep_frombam(ch_phasedvcf).html)
+    // --reuse_annot: VEP/AVI take the phased VCF, so any phasing change would rerun them;
+    // skip them and let the html read the results published by an earlier run.
+    ch_annot = Channel.empty()
+    if (!params.reuse_annot) {
+        vep_data(vep_frombam(ch_phasedvcf).html)
+        avi(vep_frombam.out.vcf)   // AlphaGenome AVI on the VEP VCF, top N for the html report
+        ch_annot = vep_data.out.mix(avi.out.report)
+    }
 
     // WF_report()
     if (params.ref == 'hg38' || params.ref.contains('GRCh38')) {
@@ -230,12 +271,18 @@ workflow CWGS {
             }
             .set { ch_report0_in }
         report0(ch_report0_in).collect().set {ch_reports}
-        report(ch_reports).mix(vep_data.out, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
+        report(ch_reports).mix(ch_annot, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
         html(ch_flg)
     }
 }
 
+// DEPRECATED: CWGS_frombam / CWGS_frombam_stLFRonly / CWGS_frombam_PFonly are no longer
+// maintained and no longer run: their phasing calls still use the old process signatures
+// from before phase.nf was refactored. Use the CWGS entry and give BAMs in the samplesheet
+// (stlfrbam / stlfr2bam / pfbam columns); --frombam is not needed.
 workflow CWGS_frombam {
+    exit 1, 'CWGS_frombam is deprecated: use -entry CWGS with stlfrbam/stlfr2bam/pfbam columns in the samplesheet.'
+
     if (params.ref.startsWith('/')) {
         getchrs().set { txt }
         chrs = txt.splitText().map { it.trim() }.collect()
@@ -498,6 +545,7 @@ workflow CWGS_frombam {
                 samtoolsDepthMerge(ch_merge, ch_mergebam).set {ch_mergedepthreport}
 
                 vep_data(vep_frombam(ch_phasedvcf).html)
+                avi(vep_frombam.out.vcf)
 
                 gangstr(ch_mergebam)
                 specimmune(ch_pfbam)   // PF bam after --pfmapq filter (*.pf.mapqltN.bam), not the merged bam
@@ -515,7 +563,7 @@ workflow CWGS_frombam {
                 ch_report.collect().mix(ch_reports).set {ch_reports}
                 report(ch_reports)
 
-                ch_reports.mix(vep_data.out, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
+                ch_reports.mix(vep_data.out, avi.out.report, specimmune.out, cumuplot.out, pangenie_var_plot.out, pangenie_plot.out).collect().set {ch_flg}
                 html(ch_flg)
 
             } else {
@@ -527,7 +575,10 @@ workflow CWGS_frombam {
         }
     } 
 }
+// DEPRECATED: see CWGS_frombam.
 workflow CWGS_frombam_stLFRonly {
+    exit 1, 'CWGS_frombam_stLFRonly is deprecated: use -entry CWGS with BAM columns in the samplesheet.'
+
     if (params.ref.startsWith('/')) {
         getchrs().set { txt }
         chrs = txt.splitText().map { it.trim() }.collect()
@@ -675,6 +726,7 @@ workflow CWGS_frombam_stLFRonly {
         }
     } 
 }
+// DEPRECATED: see CWGS_frombam.
 workflow CWGS_frombam_PFonly {
     exit 1, 'CWGS_frombam_PFonly cannot call variants: DeepVariant requires merge.bam input.'
     
@@ -719,17 +771,8 @@ workflow.onComplete {
 workflow {
     println "Cmd line: $workflow.commandLine"
     println "CWGS started at: $workflow.start"
-    if (params.frombam) {
-        if (params.fromMergedBam) {
-            CWGS_frombam()
-        } else if (params.PF_only) {
-            exit 1, 'PF-only input cannot be called; provide merge.bam for DeepVariant.'
-        } else if (params.stLFR_only) {
-            exit 1, 'stLFR-only input cannot be called; provide merge.bam for DeepVariant.'
-        } else {
-            CWGS_frombam()
-        }
-    } else {
-        CWGS()
+    if (params.frombam || params.fromMergedBam) {
+        exit 1, '--frombam / --fromMergedBam are deprecated: run without them and give BAMs in the samplesheet (stlfrbam / stlfr2bam / pfbam columns).'
     }
+    CWGS()
 }

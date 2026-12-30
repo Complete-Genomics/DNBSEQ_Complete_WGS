@@ -113,6 +113,7 @@ flowchart TD
 
     subgraph ANNOT["Annotation — hg38/GRCh38 only"]
         vep_frombam[vep_frombam] --> vep_data[vep_data]
+        vep_frombam --> avi[avi]
     end
 
     subgraph REPORT["Report"]
@@ -158,6 +159,7 @@ flowchart TD
     stLFRQC --> reportLariatDv
 
     vep_data --> html
+    avi --> html
     pangenie_var_plot --> html
     pangenie_plot --> html
     specimmune --> html
@@ -182,7 +184,7 @@ flowchart TD
     class coveragePf,coverageMeanPf,samtoolsFlagstatPf,samtoolsStatsPf,samtoolsDepthPf,insertsizePf,alignCatPf,samtools_flagstat,samtools_stats,insertsize,samtools_depth,stLFRQC,align_cat,coverage,coverageMean,coverageAvg stats
     class reportLariatDv,report,html report
     class pangenie,pangenie_plot,pangenie_var_plot,gangstr,specimmune sv
-    class vep_frombam,vep_data annot
+    class vep_frombam,vep_data,avi annot
     class haplotag,propagateBxHp,makeWindows,denovoBatch,catContigs denovo
 
 ```
@@ -254,6 +256,7 @@ cp db/GCA_000001405.15_GRCh38_no_alt_analysis_set_corrected.fasta.nonN.region ${
 |------|--------|--------|
 | `hprc-v1.1-mc-grch38.gbz` (3.3 GB) | [HPRC](https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/freeze1/minigraph-cactus/hprc-v1.1-mc-grch38/hprc-v1.1-mc-grch38.gbz) | `${DB}/hg38/panGenome/` |
 | `GCA_000001405.15_GRCh38_no_alt_analysis_set_corrected.fasta` (+ `.fai`, `.dict`, bwa index) | built from NCBI GCA_000001405.15 with `python scripts/cwgs_supp.py --module corrected_fasta --db_path ${DB}` (needs `_RAWDATA_/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz`) | `${DB}/hg38/panGenome/` |
+| AlphaGenome AVI table (`alphagenome_avi_phred.tsv.gz` + `.tbi`) | build from `alphagenome_variant_impact_score_snvs.tsv.gz` with `bash scripts/avi_prep.sh <in.tsv.gz> ${DB}/hg38/alphagenome/alphagenome_avi_phred.tsv.gz` | `${DB}/hg38/alphagenome/` (or pass `--avi_table`) |
 | SpecImmune HLA database | build from [SpecImmune](https://github.com/deepomicslab/SpecImmune) (tag `v0.0.3`) following its instructions | `${DB}/SpecImmune/db` (or pass `--specimmune_db`) |
 | PanGenie index (`HPRC_index_chr*`, `cactus_filtered_ids_biallelic.vcf.gz`) | build with [PanGenie](https://github.com/eblerjana/pangenie) | `${DB}/pangenie/` (only for the beta SV module) |
 | DeepVariant SE600 model `checkpoint-177536-0.98710-1` | `gsutil -m cp "gs://brain-genomics-public/experimental/exp276475129/wu_1/best/*" <dir>/` | any path; pass `--dv_customized_model <dir>` |
@@ -301,8 +304,9 @@ sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam
 | `pcrfree1` | PCR-free **PE** R1 FASTQ (gzipped) |
 | `pcrfree2` | PCR-free **PE** R2 FASTQ (gzipped) |
 | `pcrfree21` | PCR-free **SE600** FASTQ (gzipped, single-end); do not combine with `pcrfree1/2` in one row |
-| `stlfrbam` | Pre-aligned cWGS BAM (for `--frombam` mode) |
-| `pfbam` | Pre-aligned PCR-free BAM (for `--frombam` mode) |
+| `stlfrbam` | Pre-aligned cWGS/stLFR **PE150** BAM (`.bai` next to it) |
+| `stlfr2bam` | Pre-aligned cWGS/stLFR **SE600** BAM, BX-tagged and markdup'd (`.bai` next to it) |
+| `pfbam` | Pre-aligned PCR-free BAM (`.bai` next to it) |
 
 **Library types:**
 
@@ -356,6 +360,31 @@ HLA result file, a `FAILED` file with the reason is written in
 `specimmune_out/HLA/` and the pipeline continues. KIR, CYP, and IG/TR remain disabled until their
 databases are built.
 
+### AlphaGenome variant impact (AVI)
+
+For hg38/GRCh38, `avi` adds INFO/AVI (the AlphaGenome variant impact PHRED score)
+to the VEP VCF (`<sample>/annot/<sample>.avi.vcf.gz`) and lists the top
+`--avi_top_n` (default 100) variants by AVI, with the most severe VEP consequence,
+in the HTML report. PHRED 10/20/30 ≈ top 10%/1%/0.1% of all possible SNVs; the score
+is a predicted regulatory impact, not pathogenicity. Only SNVs are scored. Build the
+lookup table once with `scripts/avi_prep.sh` (see the database table above); tabix
+needs it sorted by CHROM, POS, with the same chromosome names as the VCF (`chr1`).
+`--skip_avi true` disables it. If annotation fails, `avi_top.FAILED` is written and
+the report shows the reason.
+
+VEP and AVI annotate the phased VCF, so with `-resume` any change to phasing reruns
+them. Their results depend only on CHROM/POS/REF/ALT (apart from the GT column of
+`avi_top.tsv`), so after a phasing-only change, run with `--reuse_annot true` to skip
+`vep`/`vep_data`/`avi`; the HTML report then reuses the VEP/AVI files already in
+`report/<sample>/` from the earlier run (same `--outdir`).
+
+Likewise PanGenie does not depend on phasing, but `chromosome_sv.png` (SV markers on the
+phase bands) is drawn from the PanGenie VCF and the hapblock. After a phasing-only change
+run with `--reuse_pangenie true`: PanGenie is not rerun (the PF fastq is not needed), and
+`pangenie_plot`/`pangenie_var_plot` use `<outdir>/<sample>/pangenie_genotyping_biallelic.vcf.gz`
+from the earlier run. Samples whose VCF is missing or empty are skipped; check that a failed
+PanGenie run has not overwritten it with an empty placeholder.
+
 GangSTR requires a paired-end insert-size distribution and is disabled by
 default for SE600 (`--skip_gangstr true`). It does not contribute to the final
 HTML report. Use `--skip_gangstr false` only for a compatible paired-end BAM.
@@ -407,10 +436,22 @@ sex="${sex:-auto}"  # male, female, or auto
 nextflow run modules/main.nf ... --dv_sex_mode "$sex"
 ```
 
-**Start from BAM** (`--frombam true`). FASTQ columns (`pcrfree1`/`pcrfree2`, or `pcrfree21` for PF SE600) are used for PanGenie SV genotyping if provided:
+`--dv_sex_mode` applies to every sample in the run, so a mixed-sex sample list needs `auto`.
+If a female sample was run as male (or the reverse), only chrX/chrY need re-calling: write
+the corrected VCF (same file name as the DeepVariant output, plus `.tbi`) to
+`<outdir>/<sample>/align/dv_override/` and rerun the same command with `-resume` and
+`--dv_vcf_override SD1,SD2`. DeepVariant stays cached; phasing, plots, VEP/AVI and the report
+rerun for the listed samples only. Keep every other parameter of the earlier run unchanged,
+including the wrong `--dv_sex_mode`, otherwise `inferDvSex`/`deepvariant` rerun for all samples.
+
+**Start from BAM**: same `CWGS` entry, no extra flag. Put the BAMs in the
+`stlfrbam` (PE150) or `stlfr2bam` (SE600) and `pfbam` columns; a library given
+as BAM is not re-aligned. FASTQ columns (`pcrfree1`/`pcrfree2`, or `pcrfree21`
+for PF SE600) are still used for PanGenie SV genotyping if provided:
 ```csv
-sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam
-demo1,,,/path/PF_01_1.fq.gz,/path/PF_01_2.fq.gz,/path/cWGS_01.bam,/path/PF_01.bam
+sample,stlfr1,stlfr2,pcrfree1,pcrfree2,stlfrbam,pfbam,stlfr2bam,pcrfree21
+demo1,,,/path/PF_01_1.fq.gz,/path/PF_01_2.fq.gz,/path/cWGS_01.bam,/path/PF_01.bam,,
+SE600,,,,,,/path/SE600_pf.vg.bam,/path/SE600_stlfr2.vg.bam,/path/SE600_pf.fq.gz
 ```
 
 Paths may be absolute or relative. Empty fields are skipped automatically.
@@ -422,18 +463,27 @@ Paths may be absolute or relative. Empty fields are skipped automatically.
 ## Entry points
 
 ```bash
-# From FASTQ
+# From FASTQ and/or BAM (the samplesheet columns decide per library)
 nextflow run modules/main.nf -entry CWGS \
     --input samplesheet.csv --outdir ./output --ref hg38 --var_tool dv
-
-# From BAM
-nextflow run modules/main.nf -entry CWGS_frombam \
-    --input samplesheet.csv --outdir ./output --ref hg38 --var_tool dv --frombam true
 ```
 
-For SE600 VG BAM input, provide both `stlfrbam` and `pfbam` and leave
-`fromMergedBam` at its default `false`. The workflow merges the two BAMs before
-DeepVariant; it does not call variants on either input BAM separately.
+`CWGS` is the only entry point. `CWGS_frombam`, `--frombam` and `--fromMergedBam`
+are deprecated and exit with an error.
+
+For SE600 VG BAM input, provide both `stlfr2bam` and `pfbam`. The workflow merges
+the two BAMs before DeepVariant; it does not call variants on either input BAM
+separately. Reads whose barcode is `0_0_0` keep their alignment but have any
+`BX:Z:0_0_0` tag removed before phasing, so they are not linked into one fake molecule.
+
+Samplesheet BAMs (`stlfrbam`, `stlfr2bam`, `pfbam`) skip the duplicate marking that
+FASTQ input gets after alignment. `--markdup_bam auto` marks the BAMs whose header has
+no markdup `@PG` line (picard/gatk MarkDuplicates, samtools markdup, biobambam2,
+sambamba, samblaster); `--markdup_bam true` marks every input BAM. Both use `--markdup`
+and write `<outdir>/<sample>/align/<sample>.<lib>.input.<tool>.bam`; the input BAM is
+never modified or removed. The default `false` uses the BAMs as given, so `-resume`
+keeps an earlier run's results; with `auto`/`true` every step downstream of a newly
+marked BAM reruns, DeepVariant included.
 
 ## Key parameters
 
@@ -471,6 +521,7 @@ DeepVariant; it does not call variants on either input BAM separately.
 ### Duplicate marking
 ```
 --markdup STRING    Mark-duplicates tool [picard]
+--markdup_bam STR   Mark duplicates in samplesheet BAMs: false | auto | true [false]
                       picard | biobambam2 | gatk4 | sambamba
 ```
 
@@ -504,7 +555,7 @@ Output: `{outdir}/{sample}/haplodenovo/{sample}.hp1.contigs.fa.gz` and `.hp2.con
 ```
 --stLFR_only BOOL     Run cWGS alignment only, skip PF and merging [false]   (alignment only: no variant calling)
 --PF_only BOOL        Run PF alignment only [false]                          (alignment only: no variant calling)
---frombam BOOL        Start from pre-aligned BAM files [false]
+--frombam BOOL        DEPRECATED, exits if true; give BAMs in the samplesheet instead [false]
 --keepFiles BOOL      Keep intermediate files to enable -resume [false]
 --demo BOOL           Skip optional analyses (gangstr, SpecImmune) [false]
 ```
@@ -587,6 +638,7 @@ report/
   chromosome.png                             # ideogram
   cumulative_coverage_plot.png
   <sample>.vep.vcf_summary.html             # VEP annotation summary
+  <sample>/avi_top.tsv, avi_summary.tsv      # top AlphaGenome AVI variants (hg38 only)
 ```
 
 **Typical runtime** (1 sample, 30× cWGS + 40× PF, 60 CPU):  
