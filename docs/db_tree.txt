@@ -1,6 +1,7 @@
 CWGS_db
 ├── barcode
 │   ├── barcode.list
+│   ├── barcode_RC.list
 │   └── tenx.whitelist
 ├── DV_model
 │   ├── dv1.6-mgi-g400.ckpt.data-00000-of-00001 -> ../_RAWDATA_/weights-60-0.993753.ckpt.data-00000-of-00001
